@@ -1,0 +1,394 @@
+"""Tests to prove the veracity of the Orcfax packages created by the
+validator.
+"""
+
+import datetime
+import hashlib
+import json
+from datetime import timezone
+from pathlib import Path
+from typing import Final
+
+import pytest
+import time_machine
+
+from src.validator_node_api import feeds
+from src.validator_node_api.validator import package_data_and_extract_broadcast_data
+from src.validator_node_api.validator_types import NodeData
+
+# from freezegun import freeze_time
+
+
+UTC_TIME_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%SZ"
+
+selected_node_fiat = {
+    "message": {
+        "timestamp": "2024-02-01T11:30:53Z",
+        "raw": [
+            {
+                "response": "ewogICJDYWNoZS1Db250cm9sIjogWwogICAgIm1heC1hZ2U9MSwgcHVibGljIgogIF0sCiAgIkNvbnRlbnQtVHlwZSI6IFsKICAgICJhcHBsaWNhdGlvbi9qc29uIgogIF0sCiAgIkRhdGUiOiBbCiAgICAiVGh1LCAwMSBGZWIgMjAyNCAxMTozMDo1MiBHTVQiCiAgXSwKICAiRXRhZyI6IFsKICAgICJcIjI3NTc3MjI1MzFcIiIKICBdLAogICJFeHBpcmVzIjogWwogICAgIlRodSwgMDEgRmViIDIwMjQgMTE6MzA6NTMgR01UIgogIF0sCiAgIkxhc3QtTW9kaWZpZWQiOiBbCiAgICAiVGh1LCAwMSBGZWIgMjAyNCAxMTozMDo1MCBHTVQiCiAgXSwKICAiU2V0LUNvb2tpZSI6IFsKICAgICJubGJpXzk5MDI1PW9YY0RIejVyRWp0YXhiYWY1UTEyZUFBQUFBQjl1TGMxSlNnZ2EzTXFGM1QySUwxbjsgcGF0aD0vOyBEb21haW49LmJpdHN0YW1wLm5ldCIsCiAgICAidmlzaWRfaW5jYXBfOTkwMjU9eVUzbklxYlhUUU9vRU5pbUpVK3Q0dWFBdTJVQUFBQUFRVUlQQUFBQUFBQWY0WUVuazJIRzhjbnpsd1JIZzdxcjsgZXhwaXJlcz1GcmksIDMxIEphbiAyMDI1IDAwOjM5OjAzIEdNVDsgSHR0cE9ubHk7IHBhdGg9LzsgRG9tYWluPS5iaXRzdGFtcC5uZXQiLAogICAgImluY2FwX3Nlc180NzJfOTkwMjU9LzJWK1BYU3pXQ0pONkFLYkV1T01CdXlBdTJVQUFBQUFOWGVVNm1mTnJOS2hlR2MwMUJldDRnPT07IHBhdGg9LzsgRG9tYWluPS5iaXRzdGFtcC5uZXQiCiAgXSwKICAiWC1DZG4iOiBbCiAgICAiSW1wZXJ2YSIKICBdLAogICJYLUlpbmZvIjogWwogICAgIjAtMTgyNDI0OC0xODE5NDgyIDJWTk4gUlQoMTcwNjc4NzA1MjQ2NCA4NykgcSgwIDAgMCAwKSByKDAgMCkiCiAgXQp9",
+                "request_url": "https://www.bitstamp.net/api/v2/ticker/adausd",
+                "request_timestamp": "2024-02-01T11:30:52Z",
+                "collector": "bitstamp.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0",
+                "error": "",
+            },
+            {
+                "response": "ewogICJBY2NlcHQtUmFuZ2VzIjogWwogICAgImJ5dGVzIgogIF0sCiAgIkFjY2Vzcy1Db250cm9sLUFsbG93LUhlYWRlcnMiOiBbCiAgICAiQ29udGVudC1UeXBlLCBBY2NlcHQsIGNiLXNlc3Npb24sIGNiLWZwLCBjYi1mb3JtLWZhY3RvciIKICBdLAogICJBY2Nlc3MtQ29udHJvbC1BbGxvdy1NZXRob2RzIjogWwogICAgIkdFVCxQT1NULERFTEVURSxQVVQiCiAgXSwKICAiQWNjZXNzLUNvbnRyb2wtQWxsb3ctT3JpZ2luIjogWwogICAgIioiCiAgXSwKICAiQWNjZXNzLUNvbnRyb2wtRXhwb3NlLUhlYWRlcnMiOiBbCiAgICAiY2ItYmVmb3JlLCBjYi1hZnRlciwgY2ItZ2RwciIKICBdLAogICJBY2Nlc3MtQ29udHJvbC1NYXgtQWdlIjogWwogICAgIjcyMDAiCiAgXSwKICAiQ2FjaGUtQ29udHJvbCI6IFsKICAgICJwdWJsaWMsIG1heC1hZ2U9MSwgbXVzdC1yZXZhbGlkYXRlIgogIF0sCiAgIkNmLUNhY2hlLVN0YXR1cyI6IFsKICAgICJISVQiCiAgXSwKICAiQ2YtUmF5IjogWwogICAgIjg0ZTlkZDY4YmM2YzI2ODEtVFhMIgogIF0sCiAgIkNvbnRlbnQtVHlwZSI6IFsKICAgICJhcHBsaWNhdGlvbi9qc29uOyBjaGFyc2V0PXV0Zi04IgogIF0sCiAgIkRhdGUiOiBbCiAgICAiVGh1LCAwMSBGZWIgMjAyNCAxMTozMDo1MyBHTVQiCiAgXSwKICAiRXRhZyI6IFsKICAgICJXL1wiODUtc3ZjTnN1QWs2N2lES1RIZ2hWN1BncG1XZTl3XCIiCiAgXSwKICAiU2VydmVyIjogWwogICAgImNsb3VkZmxhcmUiCiAgXSwKICAiU2V0LUNvb2tpZSI6IFsKICAgICJfX2NmX2JtPUpUUGhiNGl6empYTXBsRDU5WDNaZXo4QjNGMXFSTFZUSUYzM3M3TkFxLmctMTcwNjc4NzA1My0xLUFReUNoa2VlakwzeXpoUHlHQStleHJTMXNISTdVNGdNaERUcFhBNERwRUI0NFYzZlFvWkFCeGNONzdja2xhN3BaTURNcGdDL1dMSzBEM3RTSFc1Q3pxcz07IHBhdGg9LzsgZXhwaXJlcz1UaHUsIDAxLUZlYi0yNCAxMjowMDo1MyBHTVQ7IGRvbWFpbj0ucHJvLmNvaW5iYXNlLmNvbTsgSHR0cE9ubHk7IFNlY3VyZTsgU2FtZVNpdGU9Tm9uZSIKICBdLAogICJTdHJpY3QtVHJhbnNwb3J0LVNlY3VyaXR5IjogWwogICAgIm1heC1hZ2U9MTU1NTIwMDA7IGluY2x1ZGVTdWJEb21haW5zIgogIF0sCiAgIlZhcnkiOiBbCiAgICAiQWNjZXB0LUVuY29kaW5nIgogIF0sCiAgIlgtQ29udGVudC1UeXBlLU9wdGlvbnMiOiBbCiAgICAibm9zbmlmZiIKICBdLAogICJYLURucy1QcmVmZXRjaC1Db250cm9sIjogWwogICAgIm9mZiIKICBdLAogICJYLURvd25sb2FkLU9wdGlvbnMiOiBbCiAgICAibm9vcGVuIgogIF0sCiAgIlgtRnJhbWUtT3B0aW9ucyI6IFsKICAgICJTQU1FT1JJR0lOIgogIF0sCiAgIlgtWHNzLVByb3RlY3Rpb24iOiBbCiAgICAiMTsgbW9kZT1ibG9jayIKICBdCn0=",
+                "request_url": "https://api.pro.coinbase.com/products/ADA-USD/ticker",
+                "request_timestamp": "2024-02-01T11:30:36Z",
+                "collector": "coinbase.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0",
+                "error": "",
+            },
+            {
+                "response": "ewogICJBY2Nlc3MtQ29udHJvbC1FeHBvc2UtSGVhZGVycyI6IFsKICAgICJ4LXRyYWNlLWlkIgogIF0sCiAgIkNhY2hlLUNvbnRyb2wiOiBbCiAgICAibWF4LWFnZT0xLCBwdWJsaWMiCiAgXSwKICAiQ2YtQ2FjaGUtU3RhdHVzIjogWwogICAgIkVYUElSRUQiCiAgXSwKICAiQ2YtUmF5IjogWwogICAgIjg0ZTlkZDY4Y2NkMzM0NzktV0FXIgogIF0sCiAgIkNvbnRlbnQtVHlwZSI6IFsKICAgICJhcHBsaWNhdGlvbi9qc29uIgogIF0sCiAgIkRhdGUiOiBbCiAgICAiVGh1LCAwMSBGZWIgMjAyNCAxMTozMDo1MyBHTVQiCiAgXSwKICAiTGFzdC1Nb2RpZmllZCI6IFsKICAgICJUaHUsIDAxIEZlYiAyMDI0IDExOjMwOjQ2IEdNVCIKICBdLAogICJReHBzNHV2Ny1QYWQiOiBbCiAgICAiN0ZMRFVvTkdTTCNCeVguUFYtRlkrd1JCbDUqLnRhbjZ6ayIKICBdLAogICJSZWZlcnJlci1Qb2xpY3kiOiBbCiAgICAic3RyaWN0LW9yaWdpbi13aGVuLWNyb3NzLW9yaWdpbiIKICBdLAogICJTZXJ2ZXIiOiBbCiAgICAiY2xvdWRmbGFyZSIKICBdLAogICJTZXQtQ29va2llIjogWwogICAgIl9fY2ZfYm09WnJyU19YMTVqckRsZ3RDZzVmT2lIaXJyd1F0bEtLTTBRbHk0SmNtZW5RVS0xNzA2Nzg3MDUzLTEtQWJaTFR6OFQrK3UrZ2Nnb2tvZHcxQjY1UFFqc1pqQlpJQ0MrbFRQME94RnBWYmF2SE5jb1Q2T2RkZERkbm9BRExFTm5xS1JGQUNTVkFBdVhXNk4xOHRzPTsgcGF0aD0vOyBleHBpcmVzPVRodSwgMDEtRmViLTI0IDEyOjAwOjUzIEdNVDsgZG9tYWluPS5rcmFrZW4uY29tOyBIdHRwT25seTsgU2VjdXJlOyBTYW1lU2l0ZT1Ob25lIiwKICAgICJfX2NmcnVpZD01ZTM3MjM2Y2FhZTJjNzU4YzA1YTNkOWFkNzYyM2I1MTVhN2ZjMDgzLTE3MDY3ODcwNTM7IHBhdGg9LzsgZG9tYWluPS5rcmFrZW4uY29tOyBIdHRwT25seTsgU2VjdXJlOyBTYW1lU2l0ZT1Ob25lIgogIF0sCiAgIlN0cmljdC1UcmFuc3BvcnQtU2VjdXJpdHkiOiBbCiAgICAibWF4LWFnZT0zMTUzNjAwMDsgaW5jbHVkZVN1YkRvbWFpbnM7IHByZWxvYWQiCiAgXSwKICAiVmFyeSI6IFsKICAgICJvcmlnaW4sIEFjY2VwdC1FbmNvZGluZyIKICBdLAogICJYLUNvbnRlbnQtVHlwZS1PcHRpb25zIjogWwogICAgIm5vc25pZmYiCiAgXSwKICAiWC1Qcm94eSI6IFsKICAgICJnYXRld2F5IgogIF0sCiAgIlgtVHJhY2UtSWQiOiBbCiAgICAiMGFiMGI5ZWYwMThkNjQ2ZjlkZTMwMDJiNjYzNDc3MTgiCiAgXQp9",
+                "request_url": "https://api.kraken.com/0/public/Ticker?pair=ADA/USD",
+                "request_timestamp": "2024-02-01T11:30:53Z",
+                "collector": "kraken.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0",
+                "error": "",
+            },
+            {
+                "response": "ewogICJBZ2UiOiBbCiAgICAiNiIKICBdLAogICJDZi1DYWNoZS1TdGF0dXMiOiBbCiAgICAiSElUIgogIF0sCiAgIkNmLVJheSI6IFsKICAgICI4NGU5ZGQ2OGVkZjhiZmI5LVdBVyIKICBdLAogICJDb250ZW50LVR5cGUiOiBbCiAgICAiYXBwbGljYXRpb24vanNvbjsgY2hhcnNldD11dGYtOCIKICBdLAogICJEYXRlIjogWwogICAgIlRodSwgMDEgRmViIDIwMjQgMTE6MzA6NTIgR01UIgogIF0sCiAgIkxhc3QtTW9kaWZpZWQiOiBbCiAgICAiVGh1LCAwMSBGZWIgMjAyNCAxMTozMDo0NiBHTVQiCiAgXSwKICAiUmVmZXJyZXItUG9saWN5IjogWwogICAgInNhbWUtb3JpZ2luIgogIF0sCiAgIlNlcnZlciI6IFsKICAgICJjbG91ZGZsYXJlIgogIF0sCiAgIlN0cmljdC1UcmFuc3BvcnQtU2VjdXJpdHkiOiBbCiAgICAibWF4LWFnZT0zMTUzNjAwMDsgaW5jbHVkZVN1YmRvbWFpbnM7IgogIF0sCiAgIlZhcnkiOiBbCiAgICAiQWNjZXB0LUVuY29kaW5nIgogIF0sCiAgIlgtQ29udGVudC1UeXBlLU9wdGlvbnMiOiBbCiAgICAibm9zbmlmZiIKICBdLAogICJYLURvd25sb2FkLU9wdGlvbnMiOiBbCiAgICAibm9vcGVuIgogIF0sCiAgIlgtRnJhbWUtT3B0aW9ucyI6IFsKICAgICJzYW1lb3JpZ2luIgogIF0sCiAgIlgtUGVybWl0dGVkLUNyb3NzLURvbWFpbi1Qb2xpY2llcyI6IFsKICAgICJub25lIgogIF0sCiAgIlgtWHNzLVByb3RlY3Rpb24iOiBbCiAgICAiMTsgbW9kZT1ibG9jayIKICBdCn0=",
+                "request_url": "https://api-pub.bitfinex.com/v2/tickers?symbols=tADAUSD",
+                "request_timestamp": "2024-02-01T11:30:53Z",
+                "collector": "bitfinex_simple.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0",
+                "error": "",
+            },
+            {
+                "response": "ewogICJDZi1DYWNoZS1TdGF0dXMiOiBbCiAgICAiRFlOQU1JQyIKICBdLAogICJDZi1SYXkiOiBbCiAgICAiODRlOWRkNjhhODlmNjkzZC1GUkEiCiAgXSwKICAiQ29udGVudC1UeXBlIjogWwogICAgImFwcGxpY2F0aW9uL2pzb24iCiAgXSwKICAiRGF0ZSI6IFsKICAgICJUaHUsIDAxIEZlYiAyMDI0IDExOjMwOjUyIEdNVCIKICBdLAogICJOZWwiOiBbCiAgICAie1wic3VjY2Vzc19mcmFjdGlvblwiOjAsXCJyZXBvcnRfdG9cIjpcImNmLW5lbFwiLFwibWF4X2FnZVwiOjYwNDgwMH0iCiAgXSwKICAiUmVmZXJyZXItUG9saWN5IjogWwogICAgInN0cmljdC1vcmlnaW4td2hlbi1jcm9zcy1vcmlnaW4iCiAgXSwKICAiUmVwb3J0LVRvIjogWwogICAgIntcImVuZHBvaW50c1wiOlt7XCJ1cmxcIjpcImh0dHBzOlxcL1xcL2EubmVsLmNsb3VkZmxhcmUuY29tXFwvcmVwb3J0XFwvdjM/cz14NTRlaTdoTDdvUFRjNDFpNWpJUENsZTlkZ2NObGEzM0V5T2VrbVg0a0xKWlREZjRWMWVac2U5UnRncERlVlZyRzdiYXprVXkyM3ZRcHlYbG5GSGVjOUlKck1HVSUyRkZHcjNYJTJCbENHUk5ydzFHTVQ2djBsOWJlYmxoR216MmZpRTRidzFLaVY0MGR4MEJNam9TXCJ9XSxcImdyb3VwXCI6XCJjZi1uZWxcIixcIm1heF9hZ2VcIjo2MDQ4MDB9IgogIF0sCiAgIlJlcXVlc3QtSWQiOiBbCiAgICAiMTY4MmQwMjUwNDk0Y2U3NTI4NDU3MjVlODUwOTRlZjMiCiAgXSwKICAiU2VydmVyIjogWwogICAgImNsb3VkZmxhcmUiCiAgXQp9",
+                "request_url": "https://api.hitbtc.com/api/2/public/ticker?symbols=ADAUSD",
+                "request_timestamp": "2024-02-01T11:30:52Z",
+                "collector": "hitbtc.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0",
+                "error": "",
+            },
+        ],
+        "data_points": ["0.4898", "0.49", "0.489679", "0.49067", "0.4903278"],
+        "calculated_value": "0.49",
+        "feed": "ADA-USD",
+        "identity": {
+            "node_id": "595b6b28-db0f-4a71-a9b5-cba2c361ff16",
+            "location": {
+                "ip": "37.4.251.132",
+                "city": "Leipzig",
+                "region": "Saxony",
+                "country": "DE",
+                "loc": "51.3396,12.3713",
+                "org": "AS31334 Vodafone Deutschland GmbH",
+                "postal": "04103",
+                "timezone": "Europe/Berlin",
+                "readme": "https://ipinfo.io/",
+            },
+            "initialization": "2024-02-01T10:22:38Z",
+            "validator_web_socket": "ws://",
+        },
+        "content_signature": "2c6f2967b9546cb969921b2c02285800a07eefffd02ccb7aad8a454b7271f0d6",
+        "errors": None,
+    },
+    "node_id": "595b6b28-db0f-4a71-a9b5-cba2c361ff16",
+    "validation_timestamp": "2024-02-01T11:30:53Z",
+}
+
+validation_event_fiat = [
+    {
+        "@type": "CreativeWork",
+        "description": "collecting timestamp",
+        "text": "2012-01-14T12:29:57Z",
+    },
+    {
+        "@type": "CreativeWork",
+        "description": "data points for ADA-USD",
+        "text": ["0.4898", "0.49", "0.489679", "0.49067", "0.4903278"],
+    },
+    {
+        "@type": "CreativeWork",
+        "description": "node identifier (uuid)",
+        "text": "595b6b28-db0f-4a71-a9b5-cba2c361ff16",
+    },
+]
+
+
+def recreate_content_signature(
+    timestamp: str, data_points: list[list, list], node_id: str
+):
+    """Generate a content based signature token that enables a consumer
+    to verify this data at a later date.
+    """
+    content_signature_input = [timestamp]
+    for data_point in data_points:
+        content_signature_input.append(data_point)
+    content_signature_input.append(node_id)
+    digest = hashlib.sha256()
+    for token_input in content_signature_input:
+        hash_data = f"{token_input}".encode()
+        digest.update(hash_data)
+    return f"{digest.hexdigest()}"
+
+
+def get_utc_timestamp_past():
+    """Get a formatted UTC timestamp a number of seconds into the past
+    when a timestamp is needed for the node messages.
+    """
+    datetime_past = datetime.datetime.now(timezone.utc) - datetime.timedelta(0, 3)
+    return datetime_past.strftime(UTC_TIME_FORMAT)
+
+
+def fetch_data(data: dict):
+    """Simulates messages being retrieved and manipulate the static
+    messages in this module and return datetime and content signatures
+    dynamically so that fixtures can be easily swapped in and out.
+    """
+    data["message"]["timestamp"] = get_utc_timestamp_past()
+    sig = recreate_content_signature(
+        data["message"]["timestamp"],
+        data["message"]["data_points"],
+        data["node_id"],
+    )
+    data["message"]["content_signature"] = sig
+    return data
+
+
+# @freeze_time("2012-01-14T12:30:00Z")
+@time_machine.travel(datetime.datetime(2012, 1, 14, 12, 30, 00, tzinfo=timezone.utc))
+@pytest.mark.asyncio
+async def test_fiat_validation_obj(mocker, tmp_path, default_ctx):
+    """Ensure that fiat validation objects are generated correctly."""
+
+    fact_dir_str = "fact-ADA-USD-2012-01-14T12-29-57Z"
+    file_objs = [
+        "fact-statement-ADA-USD-2012-01-14T12-30-00Z.json",
+        "fact-statement-datum-ADA-USD-2012-01-14T12-30-00Z.json",
+        "message-ADA-USD-bitfinex_simple.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0-2024-02-01T11-30-53Z.json",
+        "message-ADA-USD-bitstamp.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0-2024-02-01T11-30-52Z.json",
+        "message-ADA-USD-coinbase.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0-2024-02-01T11-30-36Z.json",
+        "message-ADA-USD-hitbtc.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0-2024-02-01T11-30-52Z.json",
+        "message-ADA-USD-kraken.tick_generic_jq.0.0.1-rc.1.9f7bf6c55e8ba21c0320447c364150afddee83e0-2024-02-01T11-30-53Z.json",
+        "validation-ADA-USD-2024-02-01T11-30-53Z.json",
+        "version-orcfax-price-feed-schema-v3.json",
+    ]
+
+    node_data = NodeData(**fetch_data(selected_node_fiat))
+    feed_obj = feeds.FeedObj(
+        feed_type=feeds.FEED_TYPE_CEX,
+        identifier="ADA-USD",
+        name="ADA-USD",
+        pair_1="ADA",
+        pair_2="USD",
+        selected_node=None,
+        prefix="CER",
+    )
+    feed_obj.selected_node = node_data
+
+    tmp_dir = tmp_path
+    mocker.patch("tempfile.gettempdir", return_value=str(tmp_dir))
+    await package_data_and_extract_broadcast_data(default_ctx, node_data, feed_obj)
+    fact_dir = tmp_path / Path("fact_statements") / Path(fact_dir_str)
+    dir_listing_generator = fact_dir.iterdir()
+    dir_listing = [dir_.name for dir_ in dir_listing_generator]
+    assert len(dir_listing) == len(file_objs)
+    for file_name in dir_listing:
+        assert file_name in file_objs
+    validation_obj = fact_dir / "validation-ADA-USD-2024-02-01T11-30-53Z.json"
+    validation_data = None
+    with open(validation_obj, encoding="utf-8") as validation:
+        validation_data = json.loads(validation.read())
+    assert (
+        validation_data["additionalType"][0]["recordedIn"]["hasPart"]
+        == validation_event_fiat
+    )
+
+
+selected_node_cnt = {
+    "message": {
+        "timestamp": "2024-02-01T10:28:51Z",
+        "raw": [
+            {
+                "token1_name": "6f7263666178746f6b656e",
+                "token1_decimals": 6,
+                "token2_name": "lovelace",
+                "token2_decimals": 6,
+                "block_height": 123430501,
+                "source": "MinSwap",
+                "collector": "cnt-collector-node/0.1.dev24+gff0b71d.d20240503",
+                "address": "addr1z8snz7c4974vzdpxu65ruphl3zjdvtxw8strf2c2tmqnxzf6g882n6sa2gxnk42heavu7uddl5jdl0ektf5f204mmc7s3ykuf9",
+                "feed": "FACT-ADA",
+                "utxo": "8ae1c8bd91f531117dd3f8476c3969dcf465ece5184e2c05469696b6bfa1d0fd#0",
+                "token1_volume": 10802083.618122,
+                "token2_volume": 402174.82063,
+                "price": 0.037231226386296036,
+                "amounts": {
+                    "a3931691f5c4e65d01c429e473d0dd24c51afdb6daf88e632a6c1e51.6f7263666178746f6b656e": 10802083618122,
+                    "lovelace": 402174820630,
+                },
+            },
+            {
+                "token1_name": "6f7263666178746f6b656e",
+                "token1_decimals": 6,
+                "token2_name": "lovelace",
+                "token2_decimals": 6,
+                "block_height": 123430501,
+                "source": "Spectrum",
+                "collector": "cnt-collector-node/0.1.dev24+gff0b71d.d20240503",
+                "address": "addr1x94ec3t25egvhqy2n265xfhq882jxhkknurfe9ny4rl9k6dj764lvrxdayh2ux30fl0ktuh27csgmpevdu89jlxppvrst84slu",
+                "feed": "FACT-ADA",
+                "utxo": "1e89f5a5afa158a62bc87330903dcb85a407b2f550d646889c6f142ba1d50327#0",
+                "token1_volume": 31017.164283,
+                "token2_volume": 1055.013148,
+                "price": 0.034013849182797005,
+                "amounts": {
+                    "a3931691f5c4e65d01c429e473d0dd24c51afdb6daf88e632a6c1e51.6f7263666178746f6b656e": 31017164283,
+                    "lovelace": 1055013148,
+                },
+            },
+            {
+                "token1_name": "6f7263666178746f6b656e",
+                "token1_decimals": 6,
+                "token2_name": "lovelace",
+                "token2_decimals": 6,
+                "block_height": 123430501,
+                "source": "SundaeSwap",
+                "collector": "cnt-collector-node/0.1.dev24+gff0b71d.d20240503",
+                "address": "addr1w9qzpelu9hn45pefc0xr4ac4kdxeswq7pndul2vuj59u8tqaxdznu",
+                "feed": "FACT-ADA",
+                "utxo": "d0be04207b2e01d96f0133b9d5e308f1365cbdb52f22f2a92eb20b874a03c8be#0",
+                "token1_volume": 2832896.363213,
+                "token2_volume": 105705.403956,
+                "price": 0.03731354430350978,
+                "amounts": {
+                    "a3931691f5c4e65d01c429e473d0dd24c51afdb6daf88e632a6c1e51.6f7263666178746f6b656e": 2832896363213,
+                    "lovelace": 105705403956,
+                },
+            },
+            {
+                "token1_name": "6f7263666178746f6b656e",
+                "token1_decimals": 6,
+                "token2_name": "lovelace",
+                "token2_decimals": 6,
+                "block_height": 123430501,
+                "source": "WingRiders",
+                "collector": "cnt-collector-node/0.1.dev24+gff0b71d.d20240503",
+                "address": "addr1z8nvjzjeydcn4atcd93aac8allvrpjn7pjr2qsweukpnayg6pp9snyy9v7uwarxd7dqc5k52egtc49y5w5h3nqqdy6qs2nzs8y",
+                "feed": "FACT-ADA",
+                "utxo": "bd691908fbc98615098f680fe87ee1459c87bfbf4dfe4bc1eb134ee9b6946ff8#0",
+                "token1_volume": 34763090.206942,
+                "token2_volume": 1298009.298239,
+                "price": 0.037338720191791075,
+                "amounts": {
+                    "a3931691f5c4e65d01c429e473d0dd24c51afdb6daf88e632a6c1e51.6f7263666178746f6b656e": 34763090206942,
+                    "lovelace": 1298009298239,
+                },
+            },
+        ],
+        "data_points": [
+            [10802083.618122, 34763090.206942, 2832896.363213, 31017.164283],
+            [402174.82063, 1298009.298239, 105705.403956, 1055.013148],
+        ],
+        "calculated_value": "0.0373111416041889",
+        "feed": "FACT-ADA",
+        "identity": {
+            "node_id": "c7e1bab0-f070-4a79-b1e4-bf970a3a7472",
+            "location": {
+                "ip": "37.4.251.132",
+                "city": "Leipzig",
+                "region": "Saxony",
+                "country": "DE",
+                "loc": "51.3396,12.3713",
+                "org": "AS31334 Vodafone Deutschland GmbH",
+                "postal": "04103",
+                "timezone": "Europe/Berlin",
+                "readme": "https://ipinfo.io/",
+            },
+        },
+        "content_signature": "9cec908c8978197348a2eeea6fcca1b6594a3ad592d00600ed34d6c6e2c32040",
+        "errors": [],
+    },
+    "node_id": "c7e1bab0-f070-4a79-b1e4-bf970a3a7472",
+    "validation_timestamp": "2012-01-14T12:29:57Z",
+}
+
+validation_event_cnt = [
+    {
+        "@type": "CreativeWork",
+        "description": "collecting timestamp",
+        "text": "2012-01-14T12:29:57Z",
+    },
+    {
+        "@type": "CreativeWork",
+        "description": "data points for FACT-ADA",
+        "text": [
+            "[10802083.618122, 34763090.206942, 2832896.363213, 31017.164283]",
+            "[402174.82063, 1298009.298239, 105705.403956, 1055.013148]",
+        ],
+    },
+    {
+        "@type": "CreativeWork",
+        "description": "node identifier (uuid)",
+        "text": "c7e1bab0-f070-4a79-b1e4-bf970a3a7472",
+    },
+]
+
+verification_event_cnt = {
+    "@type": "Event",
+    "description": "average price is determined by dividing total volume of ADA by total volume of FACT",
+    "startDate": "2012-01-14T12:29:57Z",
+    "about": {
+        "@type": "Observation",
+        "measurementMethod": [
+            "volume/liquidity average sum(valueReference[1]) (ADA) divided by sum(valueReference[0]) (FACT)"
+        ],
+        "value": "0.0373111416041889",
+        "valueReference": [
+            "[10802083.618122, 34763090.206942, 2832896.363213, 31017.164283]",
+            "[402174.82063, 1298009.298239, 105705.403956, 1055.013148]",
+        ],
+    },
+}
+
+
+@time_machine.travel(datetime.datetime(2012, 1, 14, 12, 30, 00, tzinfo=timezone.utc))
+@pytest.mark.asyncio
+async def test_cnt_validation_obj(mocker, tmp_path, default_ctx):
+    """Ensure that cnt validation objects are generated correctly."""
+    fact_dir_str = "fact-FACT-ADA-2012-01-14T12-29-57Z"
+    file_objs = [
+        "fact-statement-datum-FACT-ADA-2012-01-14T12-30-00Z.json",
+        "fact-statement-FACT-ADA-2012-01-14T12-30-00Z.json",
+        "message-FACT-ADA-MinSwap-2012-01-14T12-29-57Z.json",
+        "message-FACT-ADA-Spectrum-2012-01-14T12-29-57Z.json",
+        "message-FACT-ADA-SundaeSwap-2012-01-14T12-29-57Z.json",
+        "message-FACT-ADA-WingRiders-2012-01-14T12-29-57Z.json",
+        "validation-FACT-ADA-2012-01-14T12-29-57Z.json",
+        "version-orcfax-price-feed-schema-v3.json",
+    ]
+    node_data = NodeData(**fetch_data(selected_node_cnt))
+    feed_obj = feeds.FeedObj(
+        feed_type=feeds.FEED_TYPE_CNT,
+        identifier="FACT-ADA",
+        name="FACT-ADA",
+        pair_1="FACT",
+        pair_2="ADA",
+        selected_node=None,
+        prefix="CER",
+    )
+    feed_obj.selected_node = node_data
+
+    tmp_dir = tmp_path
+    mocker.patch("tempfile.gettempdir", return_value=str(tmp_dir))
+    await package_data_and_extract_broadcast_data(default_ctx, node_data, feed_obj)
+    fact_dir = tmp_path / Path("fact_statements") / Path(fact_dir_str)
+    dir_listing_generator = fact_dir.iterdir()
+    dir_listing = [dir_.name for dir_ in dir_listing_generator]
+    assert len(dir_listing) == len(file_objs)
+    for file_name in dir_listing:
+        assert file_name in file_objs
+    validation_obj = fact_dir / "validation-FACT-ADA-2012-01-14T12-29-57Z.json"
+    validation_data = None
+    with open(validation_obj, encoding="utf-8") as validation:
+        validation_data = json.loads(validation.read())
+    assert (
+        validation_data["additionalType"][0]["recordedIn"]["hasPart"]
+        == validation_event_cnt
+    )
+    assert validation_data["additionalType"][1] == verification_event_cnt
+    assert json.dumps(
+        validation_data["additionalType"][1]
+        == json.dumps(verification_event_cnt, indent=2)
+    )

@@ -1,0 +1,29 @@
+[project]
+
+name = "validator-node-api"
+dynamic = ["version", "dependencies"]
+description = "Orcfax validator node - Orcfax Node"
+readme = "README.md"
+
+requires-python = ">=3.11"
+
+authors = [
+  {name = "R. Spencer", email = "ross@orcfax.io" },
+  {name = "George Orcfax", email = "george@orcfax.io" },
+]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements/requirements.txt"]}
+
+[project.urls]
+"Homepage" = "https://orcfax.io/"
+"Source" = "https://github.com/orcfax/validator-node-api/"
+
+[project.scripts]
+validator-node = "validator_node_api.validator_node:main"
+
+[build-system]
+requires = ["setuptools>=67.8.0", "wheel", "setuptools_scm[toml]>=7.1.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools_scm]

@@ -1,0 +1,44 @@
+# Mode: debug, or production.
+debug=true
+
+# Local database location.
+database=""
+
+# CER feed definitions for this instance.
+cer-feeds=""
+
+# Certificates when run via SSL.
+certs=""
+
+[identity]
+
+# UUID identifier for the validator.
+validator-uuid="00000000-0000-0000-0000-000000000000"
+
+[signing]
+
+# Collecting node signing keys.
+notaries=[]
+
+# Signing key enabled between the validator and the adapter.
+signing-key=""
+
+[consensus]
+
+# Number of nodes collecting for this validator.
+collecting-nodes=2
+
+# Number of values that need to agree with each other to enable
+# publishing.
+consensus-number=2
+
+[arweave]
+# location of the signing wallet, or "DISABLED" if inactive.
+signing-wallet=""
+
+# create transaction endpoint(s) as an array to enable fallback methods.
+create-transaction = []
+
+[cardano-node]
+# ogmios health endpoint.
+ogmios = []
