@@ -1,7 +1,7 @@
 # requirements for the production project.
 
 aiohttp==3.13.2
-apsw==3.50.3.0
+apsw==3.51.0.0
 cachetools==5.5.1
 fastapi==0.116.1
 numpy==2.3.1
