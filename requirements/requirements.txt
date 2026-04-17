@@ -4,7 +4,7 @@ aiohttp==3.13.2
 apsw==3.50.3.0
 cachetools==5.5.1
 fastapi==0.116.1
-numpy==2.3.1
+numpy==2.4.4
 pydantic==2.11.7
 simple-sign==0.0.1
 uvicorn==0.35.0
